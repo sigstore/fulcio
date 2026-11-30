@@ -39,7 +39,7 @@ import (
 	"github.com/sigstore/fulcio/pkg/identity"
 	"github.com/sigstore/fulcio/pkg/log"
 	"github.com/sigstore/sigstore/pkg/cryptoutils"
-	"github.com/sigstore/sigstore/pkg/cryptoutils/goodkey"
+	"github.com/sigstore/sigstore/pkg/cryptoutils/goodkey" //nolint:staticcheck // shortcut: keep release-branch key checks until a compatible replacement is available.
 	"github.com/sigstore/sigstore/pkg/signature"
 )
 
