@@ -59,11 +59,17 @@ issues a code signing certificate for the identity from the ID token.
 At a high level, this consists of:
 
 - Embedding the provided public key in the certificate
-- Setting the certificate's subject alternative name (who the certificate is issued for) to
-  match the subject from the OIDC ID token. This could be an email, SPIFFE ID, or GitHub Actions workflow identity.
+- Setting the certificate's subject alternative name (SAN, who the certificate is issued for)
+  to an identity derived from the OIDC ID token claims according to the provider implementation
+  or configuration. The SAN does not necessarily match the token's `sub` claim. For example,
+  email providers use the `email` claim, while GitHub Actions uses
+  `https://github.com/{job_workflow_ref}`. See [OIDC Usage in Fulcio](oidc.md) for provider-specific mappings.
 - Including the OIDC ID token issuer in a custom field in the certificate
 - Setting various X.509 extensions depending on the metadata in
   the OIDC ID token claims (e.g GitHub Actions workflow information)
+
+To determine the signing identity to use in verification policies, inspect the SAN in the
+issued certificate rather than assuming it matches the OIDC token's `sub` claim.
 
 ## 5 | Signing the certificate
 
