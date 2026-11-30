@@ -125,9 +125,12 @@ func TestVerifyCertChain(t *testing.T) {
 	}
 
 	// Failure: Weak key
-	weakSubCert, weakSubKey, _ := test.GenerateWeakSubordinateCA(rootCert, rootKey)
+	weakSubCert, weakSubKey, err := test.GenerateWeakSubordinateCA(rootCert, rootKey)
+	if err != nil {
+		t.Fatalf("unexpected error generating weak cert chain: %v", err)
+	}
 	err = VerifyCertChain([]*x509.Certificate{weakSubCert, rootCert}, weakSubKey)
-	if err == nil || !strings.Contains(err.Error(), "ECDSA curve P-224 not allowed") {
+	if err == nil || !strings.Contains(err.Error(), "is not supported, must be NIST P-256, P-384 or P-521") {
 		t.Fatalf("expected error verifying weak cert chain: %v", err)
 	}
 
