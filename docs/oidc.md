@@ -145,6 +145,20 @@ GitHub supports OIDC tokens for its workflows initiated from GitHub Actions. Thi
 
 * GitHub Actions (`token.actions.githubusercontent.com`)
 
+### Carabiner
+
+Carabiner issues user identities from `https://auth.carabiner.dev` and
+repository and service-account identities from
+`https://<organization>.auth.carabiner.dev`. The token's `sub` claim is
+the certificate URI SAN. Its forms are:
+
+* `user://<username>@auth.carabiner.dev`
+* `repository://<system>/<namespace>/<name>@<organization>.auth.carabiner.dev`
+* `serviceaccount://<name>@<organization>.auth.carabiner.dev`
+
+Verification policies should pin both the certificate identity and the OIDC
+issuer. URI schemes in certificates are lowercase.
+
 ### SPIFFE
 
 SPIFFE-based OIDC providers use a SPIFFE ID as the URI subject alternative name of the certificate, scoped to a domain.

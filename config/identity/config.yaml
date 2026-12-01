@@ -19,6 +19,7 @@ define:
   - &buildkite-type "buildkite-job"
   - &circleci-type "circleci-job"
   - &buddy-type "buddy-pipeline"
+  - &carabiner-type "carabiner-identity"
 oidc-issuers:
   https://accounts.google.com:
     issuer-url: https://accounts.google.com
@@ -40,6 +41,13 @@ oidc-issuers:
     ci-provider: *buddy-type
     contact: support@buddy.works
     description: "Buddy OIDC tokens for pipeline identity (Asia region)"
+  https://auth.carabiner.dev:
+    issuer-url: https://auth.carabiner.dev
+    client-id: sigstore
+    type: ci-provider
+    ci-provider: *carabiner-type
+    contact: eng@carabiner.dev
+    description: "Carabiner identity tokens"
   https://auth.eclipse.org/auth/realms/foundation-service-accounts:
     issuer-url: https://auth.eclipse.org/auth/realms/foundation-service-accounts
     client-id: sigstore
@@ -174,6 +182,11 @@ oidc-issuers:
     contact: tac@sigstore.dev
     description: "GitHub Actions OIDC auth"
 meta-issuers:
+  # Matches https://{organization}.auth.carabiner.dev
+  https://*.auth.carabiner.dev:
+    client-id: sigstore
+    type: ci-provider
+    ci-provider: *carabiner-type
   # Matches https://{region}.oic.prod-aks.azure.com/{tenant-guid}/{random-guid}
   https://*.oic.prod-aks.azure.com/*/*:
     client-id: sigstore
@@ -211,6 +224,8 @@ meta-issuers:
     type: ci-provider
     ci-provider: *github-type
 ci-issuer-metadata:
+  *carabiner-type:
+    subject-alternative-name-template: "{{ .sub }}"
   *github-type:
     default-template-values:
       # url: URL of issuer, https://github.com

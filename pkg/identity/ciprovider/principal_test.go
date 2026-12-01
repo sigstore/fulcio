@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"reflect"
 	"testing"
 	"unsafe"
@@ -29,7 +30,62 @@ import (
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/sigstore/fulcio/pkg/certificate"
 	"github.com/sigstore/fulcio/pkg/config"
+	"go.yaml.in/yaml/v3"
 )
+
+func TestCarabinerIssuerConfiguration(t *testing.T) {
+	data, err := os.ReadFile("../../../config/identity/config.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg config.FulcioConfig
+	if err := yaml.Unmarshal(data, &cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tt := range []struct {
+		name, issuer, subject, wantSAN string
+	}{
+		{"user", "https://auth.carabiner.dev", "user://alice@auth.carabiner.dev", "user://alice@auth.carabiner.dev"},
+		{"repository", "https://acme.auth.carabiner.dev", "repository://github/acme/widgets@acme.auth.carabiner.dev", "repository://github/acme/widgets@acme.auth.carabiner.dev"},
+		{"service account", "https://acme.auth.carabiner.dev", "serviceAccount://releaser@acme.auth.carabiner.dev", "serviceaccount://releaser@acme.auth.carabiner.dev"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			issuer, ok := cfg.GetIssuer(tt.issuer)
+			if !ok || issuer.IssuerURL != tt.issuer || issuer.ClientID != "sigstore" || issuer.Type != config.IssuerTypeCIProvider {
+				t.Fatalf("unexpected issuer configuration: %+v, found: %t", issuer, ok)
+			}
+			claims, err := json.Marshal(map[string]string{"sub": tt.subject})
+			if err != nil {
+				t.Fatal(err)
+			}
+			token := &oidc.IDToken{Issuer: tt.issuer, Subject: tt.subject}
+			withClaims(token, claims)
+			principal, err := WorkflowPrincipalFromIDToken(config.With(context.Background(), &cfg), token)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cert := &x509.Certificate{}
+			if err := principal.Embed(context.Background(), cert); err != nil {
+				t.Fatal(err)
+			}
+			if len(cert.URIs) != 1 || cert.URIs[0].String() != tt.wantSAN {
+				t.Errorf("got certificate URIs %v, want %s", cert.URIs, tt.wantSAN)
+			}
+		})
+	}
+
+	for _, issuer := range []string{
+		"https://auth.dev.carabiner.dev",
+		"https://acme.auth.dev.carabiner.dev",
+		"https://nested.acme.auth.carabiner.dev",
+		"https://acme.auth.carabiner.dev.example.com",
+	} {
+		if _, ok := cfg.GetIssuer(issuer); ok {
+			t.Errorf("unexpectedly accepted issuer %q", issuer)
+		}
+	}
+}
 
 func TestWorkflowPrincipalFromIDToken(t *testing.T) {
 	tests := map[string]struct {
