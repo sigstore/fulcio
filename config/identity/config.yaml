@@ -19,6 +19,7 @@ define:
   - &buildkite-type "buildkite-job"
   - &circleci-type "circleci-job"
   - &buddy-type "buddy-pipeline"
+  - &preloop-type "preloop"
 oidc-issuers:
   https://accounts.google.com:
     issuer-url: https://accounts.google.com
@@ -210,6 +211,15 @@ meta-issuers:
     client-id: sigstore
     type: ci-provider
     ci-provider: *github-type
+  # Matches https://<env>-oidc.preloop.dev/o/<org-id> and
+  # https://oidc.preloop.dev/o/<org-id> (per-org issuers; the `*` matches
+  # one DNS label and one path segment, so no other host or path matches).
+  https://*.preloop.dev/o/*:
+    client-id: sigstore
+    type: ci-provider
+    ci-provider: *preloop-type
+    contact: security@preloop.dev
+    description: "Preloop OIDC tokens for job identity"
 ci-issuer-metadata:
   *github-type:
     default-template-values:
@@ -237,6 +247,54 @@ ci-issuer-metadata:
       # repository: Name of repository being built
       source-repository-uri: "{{ .url }}/{{ .repository }}"
       source-repository-digest: "sha"
+      source-repository-ref: "ref"
+      # repository_id: ID to the source repo
+      source-repository-identifier: "repository_id"
+      # repository_owner: Owner of the source repo (mutable)
+      source-repository-owner-uri: "{{ .url }}/{{ .repository_owner }}"
+      # repository_owner_id: ID of the source repo
+      source-repository-owner-identifier: "repository_owner_id"
+      # workflow_ref: Ref of top-level workflow that is running
+      build-config-uri: "{{ .url }}/{{ .workflow_ref }}"
+      # workflow_sha: Commit SHA of top-level workflow that is running
+      build-config-digest: "workflow_sha"
+      build-trigger: "event_name"
+      # run_id: ID of workflow run
+      # run_attempt: Attempt number of workflow run
+      run-invocation-uri: "{{ .url }}/{{ .repository }}/actions/runs/{{ .run_id }}/attempts/{{ .run_attempt }}"
+      # repository_visibility: Visibility of the source repo
+      source-repository-visibility-at-signing: "repository_visibility"
+      # environment: Deployment target for workflow (optional)
+      deployment-environment: "environment"
+    subject-alternative-name-template: "{{ .url }}/{{ .job_workflow_ref }}"
+  *preloop-type:
+    default-template-values:
+      # url: Base URL for preloop identities, https://preloop.dev
+      url: "https://preloop.dev"
+      # Nil default value to handle optional environment claim
+      environment: ""
+    extension-templates:
+      # event_name: Event that triggered this workflow run. E.g "push", "tag"
+      github-workflow-trigger: "event_name"
+      # sha: Commit SHA being built
+      github-workflow-sha: "sha"
+      # workflow (Deprecated): Name of workflow that is running (mutable)
+      github-workflow-name: "workflow"
+      # repository: Name of repository being built
+      github-workflow-repository: "repository"
+      # ref: Git ref being built
+      github-workflow-ref: "ref"
+      # job_workflow_ref: Specific build instructions (i.e. reusable workflow)
+      build-signer-uri: "{{ .url }}/{{ .job_workflow_ref }}"
+      # job_workflow_sha: Commit SHA to specific build instructions
+      build-signer-digest: "job_workflow_sha"
+      # runner_environment: Whether the build took place in cloud or self-hosted infrastructure
+      runner-environment: "runner_environment"
+      # repository: Name of repository being built
+      source-repository-uri: "{{ .url }}/{{ .repository }}"
+      # source-repository-digest: Commit SHA being built
+      source-repository-digest: "sha"
+      # ref: Git ref being built
       source-repository-ref: "ref"
       # repository_id: ID to the source repo
       source-repository-identifier: "repository_id"
