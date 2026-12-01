@@ -64,29 +64,23 @@ var (
 	OIDExtKeyUsageCertificateTransparency = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 11129, 2, 4, 4}
 	// OIDExtensionAuthorityKeyID is the X.509 Authority Key Identifier extension OID.
 	OIDExtensionAuthorityKeyID = asn1.ObjectIdentifier{2, 5, 29, 35}
+	// OIDExtensionExtKeyUsage is the X.509 Extended Key Usage extension OID.
+	OIDExtensionExtKeyUsage = asn1.ObjectIdentifier{2, 5, 29, 37}
 )
 
-// HashAlgorithm enum from RFC 5246 s7.4.1.4.1.
+// HashAlgorithm enum from RFC 5246 s7.4.1.4.1, restricted to SHA-256 per RFC 6962 s2.1.4.
 type HashAlgorithm uint8
 
 const (
-	HashNone HashAlgorithm = 0
-	MD5      HashAlgorithm = 1
-	SHA1     HashAlgorithm = 2
-	SHA224   HashAlgorithm = 3
-	SHA256   HashAlgorithm = 4
-	SHA384   HashAlgorithm = 5
-	SHA512   HashAlgorithm = 6
+	SHA256 HashAlgorithm = 4
 )
 
-// SignatureAlgorithm enum from RFC 5246 s7.4.1.4.1.
+// SignatureAlgorithm enum from RFC 5246 s7.4.1.4.1, restricted to RSA and ECDSA per RFC 6962 s2.1.4.
 type SignatureAlgorithm uint8
 
 const (
-	Anonymous SignatureAlgorithm = 0
-	RSA       SignatureAlgorithm = 1
-	DSA       SignatureAlgorithm = 2
-	ECDSA     SignatureAlgorithm = 3
+	RSA   SignatureAlgorithm = 1
+	ECDSA SignatureAlgorithm = 3
 )
 
 // SignatureAndHashAlgorithm identifies the hash and signature algorithms

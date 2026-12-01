@@ -590,17 +590,19 @@ func TestClientAddChainAndAddPreChainWithVerification(t *testing.T) {
 	}
 
 	for _, tc := range []struct {
-		name      string
-		logKey    crypto.Signer
-		precert   bool
-		preIssuer bool
-		exts      []byte
-		tamperSig bool
-		wantErr   bool
+		name        string
+		logKey      crypto.Signer
+		precert     bool
+		preIssuer   bool
+		exts        []byte
+		tamperSig   bool
+		tamperLogID bool
+		wantErr     bool
 	}{
 		{name: "add-chain ECDSA valid", logKey: ecLogKey},
 		{name: "add-chain ECDSA with extensions", logKey: ecLogKey, exts: []byte{0x01, 0x02, 0x03}},
 		{name: "add-chain ECDSA tampered signature", logKey: ecLogKey, tamperSig: true, wantErr: true},
+		{name: "add-chain ECDSA mismatched log ID", logKey: ecLogKey, tamperLogID: true, wantErr: true},
 		{name: "add-pre-chain ECDSA valid", logKey: ecLogKey, precert: true},
 		{name: "add-pre-chain ECDSA with extensions", logKey: ecLogKey, precert: true, exts: []byte{0xaa, 0xbb}},
 		{name: "add-pre-chain ECDSA with dedicated pre-issuer", logKey: ecLogKey, precert: true, preIssuer: true},
@@ -609,6 +611,7 @@ func TestClientAddChainAndAddPreChainWithVerification(t *testing.T) {
 		{name: "add-pre-chain RSA valid", logKey: rsaLogKey, precert: true},
 		{name: "add-pre-chain RSA with dedicated pre-issuer", logKey: rsaLogKey, precert: true, preIssuer: true},
 		{name: "add-pre-chain tampered signature", logKey: ecLogKey, precert: true, tamperSig: true, wantErr: true},
+		{name: "add-pre-chain mismatched log ID", logKey: ecLogKey, precert: true, tamperLogID: true, wantErr: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var chain [][]byte
@@ -659,6 +662,9 @@ func TestClientAddChainAndAddPreChainWithVerification(t *testing.T) {
 				resp := signIndependentSCT(t, tc.logKey, entryType, leafDERorFinalTBS, issuerSPKI, 1700000000000, tc.exts)
 				if tc.tamperSig {
 					resp.Signature[len(resp.Signature)-1] ^= 0xff
+				}
+				if tc.tamperLogID {
+					resp.ID[0] ^= 0xff
 				}
 				_ = json.NewEncoder(w).Encode(resp)
 			}))
@@ -718,31 +724,13 @@ func TestVerifyDigitallySignedAndSerializeErrors(t *testing.T) {
 
 	data := []byte("signed payload")
 
-	// Valid SHA-384 and SHA-512 verification paths.
-	for _, tc := range []struct {
-		name string
-		alg  HashAlgorithm
-		hash crypto.Hash
-	}{
-		{"SHA384", SHA384, crypto.SHA384},
-		{"SHA512", SHA512, crypto.SHA512},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			h := tc.hash.New()
-			_, _ = h.Write(data)
-			digest := h.Sum(nil)
-			sig, err := ecdsa.SignASN1(rand.Reader, ecKey, digest)
-			if err != nil {
-				t.Fatal(err)
-			}
-			ds := DigitallySigned{
-				Algorithm: SignatureAndHashAlgorithm{Hash: tc.alg, Signature: ECDSA},
-				Signature: sig,
-			}
-			if err := verifyDigitallySigned(&ecKey.PublicKey, data, ds); err != nil {
-				t.Fatalf("verifyDigitallySigned(%s) = %v", tc.name, err)
-			}
-		})
+	// Non-SHA256 hash algorithms must be rejected per RFC 6962 s2.1.4.
+	for _, alg := range []HashAlgorithm{0, 1, 2, 3, 5, 6} {
+		if err := verifyDigitallySigned(&ecKey.PublicKey, data, DigitallySigned{
+			Algorithm: SignatureAndHashAlgorithm{Hash: alg, Signature: ECDSA},
+		}); err == nil {
+			t.Fatalf("expected error for non-SHA256 hash algorithm %d", alg)
+		}
 	}
 
 	// Mismatched key type vs signature algorithm.
@@ -757,25 +745,27 @@ func TestVerifyDigitallySignedAndSerializeErrors(t *testing.T) {
 		t.Fatal("expected error verifying ECDSA signature with RSA key")
 	}
 
-	// Unsupported hash and signature algorithms.
-	if err := verifyDigitallySigned(&ecKey.PublicKey, data, DigitallySigned{
-		Algorithm: SignatureAndHashAlgorithm{Hash: HashNone, Signature: ECDSA},
-	}); err == nil {
-		t.Fatal("expected error for HashNone")
+	// Unsupported signature algorithms (Anonymous=0, DSA=2) must be rejected per RFC 6962 s2.1.4.
+	for _, alg := range []SignatureAlgorithm{0, 2} {
+		if err := verifyDigitallySigned(&ecKey.PublicKey, data, DigitallySigned{
+			Algorithm: SignatureAndHashAlgorithm{Hash: SHA256, Signature: alg},
+		}); err == nil {
+			t.Fatalf("expected error for signature algorithm %d", alg)
+		}
 	}
-	if err := verifyDigitallySigned(&ecKey.PublicKey, data, DigitallySigned{
-		Algorithm: SignatureAndHashAlgorithm{Hash: SHA256, Signature: DSA},
-	}); err == nil {
-		t.Fatal("expected error for DSA signature algorithm")
-	}
-	if err := verifyDigitallySigned(&ecKey.PublicKey, data, DigitallySigned{
-		Algorithm: SignatureAndHashAlgorithm{Hash: SHA256, Signature: Anonymous},
-	}); err == nil {
-		t.Fatal("expected error for Anonymous signature algorithm")
+
+	// Mismatched LogID must be rejected per RFC 6962 s3.2.
+	precert, preIssuer, _, _ := makePreIssuerCertChain(t, true, true)
+	badLogID := ecVerifier.logID
+	badLogID[0] ^= 0xff
+	if err := ecVerifier.VerifySCTSignature(SignedCertificateTimestamp{
+		SCTVersion: V1,
+		LogID:      badLogID,
+	}, X509LogEntryType, [][]byte{precert.Raw}); err == nil || !strings.Contains(err.Error(), "log ID") {
+		t.Fatalf("expected log ID mismatch error, got %v", err)
 	}
 
 	// serializeSCTSignatureInput validation errors.
-	precert, preIssuer, _, _ := makePreIssuerCertChain(t, true, true)
 	for _, tc := range []struct {
 		name      string
 		sct       SignedCertificateTimestamp
@@ -784,49 +774,61 @@ func TestVerifyDigitallySignedAndSerializeErrors(t *testing.T) {
 	}{
 		{
 			name:      "unknown SCT version",
-			sct:       SignedCertificateTimestamp{SCTVersion: Version(1)},
+			sct:       SignedCertificateTimestamp{SCTVersion: Version(1), LogID: ecVerifier.logID},
 			entryType: X509LogEntryType,
 			chain:     [][]byte{precert.Raw},
 		},
 		{
 			name:      "empty chain",
-			sct:       SignedCertificateTimestamp{SCTVersion: V1},
+			sct:       SignedCertificateTimestamp{SCTVersion: V1, LogID: ecVerifier.logID},
 			entryType: X509LogEntryType,
 			chain:     nil,
 		},
 		{
+			name:      "empty x509 cert in chain",
+			sct:       SignedCertificateTimestamp{SCTVersion: V1, LogID: ecVerifier.logID},
+			entryType: X509LogEntryType,
+			chain:     [][]byte{{}},
+		},
+		{
+			name:      "nil x509 cert in chain",
+			sct:       SignedCertificateTimestamp{SCTVersion: V1, LogID: ecVerifier.logID},
+			entryType: X509LogEntryType,
+			chain:     [][]byte{nil},
+		},
+		{
 			name:      "precert missing issuer",
-			sct:       SignedCertificateTimestamp{SCTVersion: V1},
+			sct:       SignedCertificateTimestamp{SCTVersion: V1, LogID: ecVerifier.logID},
 			entryType: PrecertLogEntryType,
 			chain:     [][]byte{precert.Raw},
 		},
 		{
 			name:      "pre-issuer missing final issuer",
-			sct:       SignedCertificateTimestamp{SCTVersion: V1},
+			sct:       SignedCertificateTimestamp{SCTVersion: V1, LogID: ecVerifier.logID},
 			entryType: PrecertLogEntryType,
 			chain:     [][]byte{precert.Raw, preIssuer.Raw},
 		},
 		{
 			name:      "unsupported entry type",
-			sct:       SignedCertificateTimestamp{SCTVersion: V1},
+			sct:       SignedCertificateTimestamp{SCTVersion: V1, LogID: ecVerifier.logID},
 			entryType: LogEntryType(99),
 			chain:     [][]byte{precert.Raw},
 		},
 		{
 			name:      "unparseable precert leaf",
-			sct:       SignedCertificateTimestamp{SCTVersion: V1},
+			sct:       SignedCertificateTimestamp{SCTVersion: V1, LogID: ecVerifier.logID},
 			entryType: PrecertLogEntryType,
 			chain:     [][]byte{[]byte("not-der"), preIssuer.Raw},
 		},
 		{
 			name:      "unparseable precert issuer",
-			sct:       SignedCertificateTimestamp{SCTVersion: V1},
+			sct:       SignedCertificateTimestamp{SCTVersion: V1, LogID: ecVerifier.logID},
 			entryType: PrecertLogEntryType,
 			chain:     [][]byte{precert.Raw, []byte("not-der")},
 		},
 		{
 			name:      "unparseable pre-issuer final issuer",
-			sct:       SignedCertificateTimestamp{SCTVersion: V1},
+			sct:       SignedCertificateTimestamp{SCTVersion: V1, LogID: ecVerifier.logID},
 			entryType: PrecertLogEntryType,
 			chain:     [][]byte{precert.Raw, preIssuer.Raw, []byte("not-der")},
 		},
@@ -863,14 +865,19 @@ func TestBuildPrecertTBS(t *testing.T) {
 		}
 	})
 
-	t.Run("pre-issuer without AKI removes precert AKI and matches final cert TBS", func(t *testing.T) {
-		precert, preIssuer, _, finalCert := makePreIssuerCertChain(t, false, true)
-		defanged, err := buildPrecertTBS(precert.RawTBSCertificate, preIssuer)
-		if err != nil {
-			t.Fatalf("buildPrecertTBS() = %v", err)
+	t.Run("pre-issuer without AKI errors when precert has AKI", func(t *testing.T) {
+		precert, preIssuer, _, _ := makePreIssuerCertChain(t, true, true)
+		// Strip AKI from preIssuer to ensure it truly lacks an AKI extension
+		// (Go's x509.CreateCertificate auto-populates SKI/AKI).
+		preIssuerNoAKI := *preIssuer
+		preIssuerNoAKI.Extensions = nil
+		for _, ext := range preIssuer.Extensions {
+			if !ext.Id.Equal(OIDExtensionAuthorityKeyID) {
+				preIssuerNoAKI.Extensions = append(preIssuerNoAKI.Extensions, ext)
+			}
 		}
-		if !bytes.Equal(defanged, finalCert.RawTBSCertificate) {
-			t.Fatalf("defanged TBS does not match final cert TBS:\ngot:  %x\nwant: %x", defanged, finalCert.RawTBSCertificate)
+		if _, err := buildPrecertTBS(precert.RawTBSCertificate, &preIssuerNoAKI); err == nil {
+			t.Fatal("expected error when precertificate has AKI but pre-issuer lacks one")
 		}
 	})
 
@@ -984,6 +991,122 @@ func TestBuildPrecertTBS(t *testing.T) {
 		_, finalCert, _ := makeMatchedCertPair(t)
 		if _, err := buildPrecertTBS(finalCert.RawTBSCertificate, nil); err == nil {
 			t.Fatal("expected error when poison extension is missing")
+		}
+	})
+
+	t.Run("invalid CT poison extension fails", func(t *testing.T) {
+		buildTBSWithPoisonExt := func(addPoisonExt func(b *cryptobyte.Builder)) []byte {
+			var b cryptobyte.Builder
+			b.AddASN1(cryptobyte_asn1.SEQUENCE, func(b *cryptobyte.Builder) {
+				b.AddASN1(cryptobyte_asn1.Tag(0).Constructed().ContextSpecific(), func(b *cryptobyte.Builder) {
+					b.AddASN1Int64(2)
+				})
+				b.AddASN1Int64(42)
+				b.AddASN1(cryptobyte_asn1.SEQUENCE, func(_ *cryptobyte.Builder) {})
+				b.AddASN1(cryptobyte_asn1.SEQUENCE, func(_ *cryptobyte.Builder) {})
+				b.AddASN1(cryptobyte_asn1.SEQUENCE, func(_ *cryptobyte.Builder) {})
+				b.AddASN1(cryptobyte_asn1.SEQUENCE, func(_ *cryptobyte.Builder) {})
+				b.AddASN1(cryptobyte_asn1.SEQUENCE, func(_ *cryptobyte.Builder) {})
+				b.AddASN1(cryptobyte_asn1.Tag(3).Constructed().ContextSpecific(), func(b *cryptobyte.Builder) {
+					b.AddASN1(cryptobyte_asn1.SEQUENCE, func(b *cryptobyte.Builder) {
+						b.AddASN1(cryptobyte_asn1.SEQUENCE, addPoisonExt)
+					})
+				})
+			})
+			out, err := b.Bytes()
+			if err != nil {
+				t.Fatal(err)
+			}
+			return out
+		}
+
+		for _, tc := range []struct {
+			name string
+			ext  func(b *cryptobyte.Builder)
+		}{
+			{
+				name: "omitted critical flag",
+				ext: func(b *cryptobyte.Builder) {
+					b.AddASN1ObjectIdentifier(OIDExtensionCTPoison)
+					b.AddASN1OctetString(asn1.NullBytes)
+				},
+			},
+			{
+				name: "critical false",
+				ext: func(b *cryptobyte.Builder) {
+					b.AddASN1ObjectIdentifier(OIDExtensionCTPoison)
+					b.AddASN1Boolean(false)
+					b.AddASN1OctetString(asn1.NullBytes)
+				},
+			},
+			{
+				name: "non-NULL value",
+				ext: func(b *cryptobyte.Builder) {
+					b.AddASN1ObjectIdentifier(OIDExtensionCTPoison)
+					b.AddASN1Boolean(true)
+					b.AddASN1OctetString([]byte{0x01, 0x02})
+				},
+			},
+			{
+				name: "trailing bytes in NULL value",
+				ext: func(b *cryptobyte.Builder) {
+					b.AddASN1ObjectIdentifier(OIDExtensionCTPoison)
+					b.AddASN1Boolean(true)
+					b.AddASN1OctetString([]byte{0x05, 0x00, 0x00})
+				},
+			},
+			{
+				name: "trailing bytes in extension SEQUENCE",
+				ext: func(b *cryptobyte.Builder) {
+					b.AddASN1ObjectIdentifier(OIDExtensionCTPoison)
+					b.AddASN1Boolean(true)
+					b.AddASN1OctetString(asn1.NullBytes)
+					b.AddASN1Int64(1)
+				},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				if _, err := buildPrecertTBS(buildTBSWithPoisonExt(tc.ext), nil); err == nil {
+					t.Fatalf("expected error for %s", tc.name)
+				}
+			})
+		}
+	})
+
+	t.Run("isPreIssuer requires CA and CT EKU", func(t *testing.T) {
+		_, preIssuer, rootCA, _ := makePreIssuerCertChain(t, true, true)
+		if !isPreIssuer(preIssuer) {
+			t.Fatal("expected valid pre-issuer to be recognized")
+		}
+		if isPreIssuer(rootCA) {
+			t.Fatal("expected root CA without CT EKU not to be recognized as pre-issuer")
+		}
+
+		// Non-CA certificate with CT EKU must not be recognized as a pre-issuer.
+		now := time.Now().Truncate(time.Second)
+		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		nonCATmpl := &x509.Certificate{
+			SerialNumber:          big.NewInt(99),
+			Subject:               pkix.Name{CommonName: "Non-CA with CT EKU"},
+			NotBefore:             now.Add(-time.Hour),
+			NotAfter:              now.Add(time.Hour),
+			IsCA:                  false,
+			BasicConstraintsValid: true,
+			UnknownExtKeyUsage:    []asn1.ObjectIdentifier{OIDExtKeyUsageCertificateTransparency},
+		}
+		nonCADER, err := x509.CreateCertificate(rand.Reader, nonCATmpl, nonCATmpl, &key.PublicKey, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		nonCA, err := x509.ParseCertificate(nonCADER)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if isPreIssuer(nonCA) {
+			t.Fatal("expected non-CA certificate with CT EKU not to be recognized as pre-issuer")
 		}
 	})
 }

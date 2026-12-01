@@ -15,14 +15,12 @@
 package ctl
 
 import (
+	"bytes"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
-	_ "crypto/md5" //nolint:gosec // RFC 5246 HashAlgorithm enum compatibility
 	"crypto/rsa"
-	_ "crypto/sha1" //nolint:gosec // RFC 5246 HashAlgorithm enum compatibility
 	"crypto/sha256"
-	_ "crypto/sha512" // Register SHA-384 and SHA-512
 	"crypto/x509"
 	"encoding/asn1"
 	"encoding/pem"
@@ -36,6 +34,7 @@ import (
 // SignatureVerifier verifies RFC 6962 SCT signatures against a CT log public key.
 type SignatureVerifier struct {
 	pubKey crypto.PublicKey
+	logID  [sha256.Size]byte
 }
 
 // ParsePublicKeyPEM parses a single PEM-encoded PKIX public key.
@@ -65,12 +64,23 @@ func NewSignatureVerifier(pk crypto.PublicKey) (*SignatureVerifier, error) {
 	default:
 		return nil, fmt.Errorf("unsupported public key type %T", pk)
 	}
-	return &SignatureVerifier{pubKey: pk}, nil
+	spkiDER, err := x509.MarshalPKIXPublicKey(pk)
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal public key: %w", err)
+	}
+	return &SignatureVerifier{
+		pubKey: pk,
+		logID:  sha256.Sum256(spkiDER),
+	}, nil
 }
 
-// VerifySCTSignature verifies that sct's signature is valid over the given
-// entry type and DER certificate chain.
+// VerifySCTSignature verifies that sct's log ID matches the configured log
+// public key and that sct's signature is valid over the given entry type and
+// DER certificate chain.
 func (v *SignatureVerifier) VerifySCTSignature(sct SignedCertificateTimestamp, entryType LogEntryType, rawChain [][]byte) error {
+	if sct.LogID != v.logID {
+		return fmt.Errorf("SCT log ID %x does not match configured log ID %x", sct.LogID, v.logID)
+	}
 	data, err := serializeSCTSignatureInput(sct, entryType, rawChain)
 	if err != nil {
 		return err
@@ -94,6 +104,9 @@ func serializeSCTSignatureInput(sct SignedCertificateTimestamp, entryType LogEnt
 
 	switch entryType {
 	case X509LogEntryType:
+		if len(rawChain[0]) == 0 {
+			return nil, errors.New("empty certificate in chain")
+		}
 		b.AddUint24LengthPrefixed(func(b *cryptobyte.Builder) {
 			b.AddBytes(rawChain[0])
 		})
@@ -143,9 +156,26 @@ func serializeSCTSignatureInput(sct SignedCertificateTimestamp, entryType LogEnt
 }
 
 func isPreIssuer(cert *x509.Certificate) bool {
-	for _, oid := range cert.UnknownExtKeyUsage {
-		if oid.Equal(OIDExtKeyUsageCertificateTransparency) {
-			return true
+	if !cert.IsCA {
+		return false
+	}
+	for _, ext := range cert.Extensions {
+		if !ext.Id.Equal(OIDExtensionExtKeyUsage) {
+			continue
+		}
+		val := cryptobyte.String(ext.Value)
+		var ekuSeq cryptobyte.String
+		if !val.ReadASN1(&ekuSeq, cryptobyte_asn1.SEQUENCE) || !val.Empty() {
+			return false
+		}
+		for !ekuSeq.Empty() {
+			var oid asn1.ObjectIdentifier
+			if !ekuSeq.ReadASN1ObjectIdentifier(&oid) {
+				return false
+			}
+			if oid.Equal(OIDExtKeyUsageCertificateTransparency) {
+				return true
+			}
 		}
 	}
 	return false
@@ -281,18 +311,33 @@ func buildPrecertTBS(tbsData []byte, preIssuer *x509.Certificate) ([]byte, error
 			extCopy := extElem
 			var extBody cryptobyte.String
 			var oid asn1.ObjectIdentifier
-			if !extCopy.ReadASN1(&extBody, cryptobyte_asn1.SEQUENCE) || !extBody.ReadASN1ObjectIdentifier(&oid) {
+			if !extCopy.ReadASN1(&extBody, cryptobyte_asn1.SEQUENCE) || !extCopy.Empty() || !extBody.ReadASN1ObjectIdentifier(&oid) {
 				buildErr = errors.New("failed to parse extension OID")
 				return
 			}
 			if oid.Equal(OIDExtensionCTPoison) {
+				var critical bool
+				var extnValue cryptobyte.String
+				if !extBody.ReadASN1Boolean(&critical) || !critical {
+					buildErr = errors.New("CT poison extension must be critical")
+					return
+				}
+				if !extBody.ReadASN1(&extnValue, cryptobyte_asn1.OCTET_STRING) || !extBody.Empty() {
+					buildErr = errors.New("failed to parse CT poison extension value")
+					return
+				}
+				if !bytes.Equal(extnValue, asn1.NullBytes) {
+					buildErr = errors.New("CT poison extension value must be ASN.1 NULL")
+					return
+				}
 				poisonCount++
 				continue
 			}
 			if preIssuer != nil && oid.Equal(OIDExtensionAuthorityKeyID) {
 				akiReplaced = true
 				if preIssuerAKI == nil {
-					continue
+					buildErr = errors.New("precertificate has AuthorityKeyId extension, but pre-issuer lacks one")
+					return
 				}
 				var akiBuilder cryptobyte.Builder
 				akiBuilder.AddASN1(cryptobyte_asn1.SEQUENCE, func(b *cryptobyte.Builder) {
@@ -349,33 +394,11 @@ func buildPrecertTBS(tbsData []byte, preIssuer *x509.Certificate) ([]byte, error
 	return out.Bytes()
 }
 
-func hashForAlgorithm(alg HashAlgorithm) (crypto.Hash, error) {
-	switch alg {
-	case MD5:
-		return crypto.MD5, nil
-	case SHA1:
-		return crypto.SHA1, nil
-	case SHA224:
-		return crypto.SHA224, nil
-	case SHA256:
-		return crypto.SHA256, nil
-	case SHA384:
-		return crypto.SHA384, nil
-	case SHA512:
-		return crypto.SHA512, nil
-	default:
-		return 0, fmt.Errorf("unsupported Algorithm.Hash in signature: %d", alg)
-	}
-}
-
 func verifyDigitallySigned(pubKey crypto.PublicKey, data []byte, sig DigitallySigned) error {
-	hashType, err := hashForAlgorithm(sig.Algorithm.Hash)
-	if err != nil {
-		return err
+	if sig.Algorithm.Hash != SHA256 {
+		return fmt.Errorf("unsupported Algorithm.Hash in signature: %d", sig.Algorithm.Hash)
 	}
-	h := hashType.New()
-	_, _ = h.Write(data)
-	digest := h.Sum(nil)
+	digest := sha256.Sum256(data)
 
 	switch sig.Algorithm.Signature {
 	case RSA:
@@ -383,7 +406,7 @@ func verifyDigitallySigned(pubKey crypto.PublicKey, data []byte, sig DigitallySi
 		if !ok {
 			return fmt.Errorf("cannot verify RSA signature with %T key", pubKey)
 		}
-		if err := rsa.VerifyPKCS1v15(rsaKey, hashType, digest, sig.Signature); err != nil {
+		if err := rsa.VerifyPKCS1v15(rsaKey, crypto.SHA256, digest[:], sig.Signature); err != nil {
 			return fmt.Errorf("failed to verify rsa signature: %w", err)
 		}
 	case ECDSA:
@@ -391,7 +414,7 @@ func verifyDigitallySigned(pubKey crypto.PublicKey, data []byte, sig DigitallySi
 		if !ok {
 			return fmt.Errorf("cannot verify ECDSA signature with %T key", pubKey)
 		}
-		if !ecdsa.VerifyASN1(ecdsaKey, digest, sig.Signature) {
+		if !ecdsa.VerifyASN1(ecdsaKey, digest[:], sig.Signature) {
 			return errors.New("failed to verify ECDSA signature")
 		}
 	default:
