@@ -32,7 +32,7 @@ jobs:
       - name: Extract version of Go to use
         run: echo "GOVERSION=$(awk -F 'golang:' 'NF>1 {split($2, a, /[-@]/); print a[1]; exit}' Dockerfile)" >> $GITHUB_ENV
 
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '${{ env.GOVERSION }}'
           check-latest: true
@@ -78,7 +78,7 @@ jobs:
       - name: Extract version of Go to use
         run: echo "GOVERSION=$(awk -F 'golang:' 'NF>1 {split($2, a, /[-@]/); print a[1]; exit}' Dockerfile)" >> $GITHUB_ENV
 
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '${{ env.GOVERSION }}'
           check-latest: true
@@ -86,7 +86,7 @@ jobs:
       - uses: ko-build/setup-ko@61b4d1d396f5b2e7d6bb6fefdce3dc38d1a13445 # v0.10
 
       - name: Setup Cluster
-        uses: chainguard-dev/actions/setup-kind@d496b2ab65497cac13d77ccd5038b8aae7e8c43b # v1.8.2
+        uses: chainguard-dev/actions/setup-kind@2993c8809dbe6a42dd25a9029084911611d971d2 # v1.8.3
         with:
           k8s-version: 1.35.x
           registry-authority: ${{ env.REGISTRY_NAME }}:${{ env.REGISTRY_PORT }}
@@ -221,4 +221,4 @@ jobs:
 
       - name: Collect diagnostics and upload
         if: ${{ failure() }}
-        uses: chainguard-dev/actions/kind-diag@d496b2ab65497cac13d77ccd5038b8aae7e8c43b # v1.8.2
+        uses: chainguard-dev/actions/kind-diag@2993c8809dbe6a42dd25a9029084911611d971d2 # v1.8.3
