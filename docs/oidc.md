@@ -145,6 +145,41 @@ GitHub supports OIDC tokens for its workflows initiated from GitHub Actions. Thi
 
 * GitHub Actions (`token.actions.githubusercontent.com`)
 
+### Carabiner
+
+Carabiner issues user identities from `https://auth.carabiner.dev` and
+repository and service-account identities from
+`https://<organization>.auth.carabiner.dev`. The token's `sub` claim is
+the certificate URI SAN. The shapes of the identities are:
+
+* `user://<username>@auth.carabiner.dev`
+* `repository://<system>/<namespace>/<name>@<organization>.auth.carabiner.dev`
+* `serviceaccount://<name>@<organization>.auth.carabiner.dev`
+
+Verification policies should pin both the certificate identity and the OIDC
+issuer. URI schemes in certificates are lowercase.
+
+Of the three, only a repository's token issued to a pipeline job describes
+a pipeline run. Repository tokens carry the following claims which mapped to
+certificate extensions (user and a service account certificates carry the
+identity and the issuer alone). Carabiner normalizes the source systems
+behind it (GitHub/Gitlab), so the values are the platform's view rather
+than the source system's. A claim is left off the token (and from its
+peer extension in the certificate) when the source system does not settle it:
+
+| Claim | Extension | Example |
+| --- | --- | --- |
+| `pipeline_ref` | Build Signer URI, Build Config URI | `https://github.com/acme/widgets/.github/workflows/release.yml@refs/tags/v1.0.0` |
+| `runner_environment` | Runner Environment | `github-hosted`, `self-hosted` |
+| `repository_url` | Source Repository URI | `https://github.com/acme/widgets` |
+| `sha` | Source Repository Digest | the commit the run is of |
+| `ref` | Source Repository Ref | `refs/tags/v1.0.0` |
+| `repository_id` | Source Repository Identifier | the repository's id on the platform, which neither a rename nor a move to another source system changes |
+| `namespace` | Source Repository Owner URI | `namespace://github/acme` |
+| `trigger` | Build Trigger | a platform event type: `revision.created`, `tag.created` |
+| `pipeline_run_url` | Run Invocation URI | `https://github.com/acme/widgets/actions/runs/1536140711` |
+| `repository_visibility` | Source Repository Visibility At Signing | `public`, `private` |
+
 ### SPIFFE
 
 SPIFFE-based OIDC providers use a SPIFFE ID as the URI subject alternative name of the certificate, scoped to a domain.

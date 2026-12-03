@@ -19,6 +19,7 @@ define:
   - &buildkite-type "buildkite-job"
   - &circleci-type "circleci-job"
   - &buddy-type "buddy-pipeline"
+  - &carabiner-type "carabiner-identity"
 oidc-issuers:
   https://accounts.google.com:
     issuer-url: https://accounts.google.com
@@ -40,6 +41,13 @@ oidc-issuers:
     ci-provider: *buddy-type
     contact: support@buddy.works
     description: "Buddy OIDC tokens for pipeline identity (Asia region)"
+  https://auth.carabiner.dev:
+    issuer-url: https://auth.carabiner.dev
+    client-id: sigstore
+    type: ci-provider
+    ci-provider: *carabiner-type
+    contact: eng@carabiner.dev
+    description: "Carabiner identity tokens"
   https://auth.eclipse.org/auth/realms/foundation-service-accounts:
     issuer-url: https://auth.eclipse.org/auth/realms/foundation-service-accounts
     client-id: sigstore
@@ -174,6 +182,11 @@ oidc-issuers:
     contact: tac@sigstore.dev
     description: "GitHub Actions OIDC auth"
 meta-issuers:
+  # Matches https://{organization}.auth.carabiner.dev
+  https://*.auth.carabiner.dev:
+    client-id: sigstore
+    type: ci-provider
+    ci-provider: *carabiner-type
   # Matches https://{region}.oic.prod-aks.azure.com/{tenant-guid}/{random-guid}
   https://*.oic.prod-aks.azure.com/*/*:
     client-id: sigstore
@@ -211,6 +224,56 @@ meta-issuers:
     type: ci-provider
     ci-provider: *github-type
 ci-issuer-metadata:
+  *carabiner-type:
+    default-template-values:
+      # Carabiner issues three kinds of identity: a repository, a service
+      # account and a user. Only a repository's token issued to a pipeline
+      # job describes a build, so every claim below is optional: empty for
+      # the other identities, and for whatever the source system's answers
+      # did not settle for a job. An extension with no value is left out of
+      # the certificate.
+      pipeline_ref: ""
+      runner_environment: ""
+      repository_url: ""
+      sha: ""
+      ref: ""
+      repository_id: ""
+      namespace: ""
+      trigger: ""
+      pipeline_run_url: ""
+      repository_visibility: ""
+    extension-templates:
+      # Carabiner normalizes the source systems behind it (GitHub today), so
+      # the values are the platform's view rather than the source system's:
+      # the same shape holds for a repository on any system.
+      #
+      # pipeline_ref: The pipeline definition that ran, at its ref, in its
+      # repository. E.g. https://github.com/acme/widgets/.github/workflows/release.yml@refs/tags/v1.0.0
+      build-signer-uri: "pipeline_ref"
+      # runner_environment: Whether the job ran on the source system's
+      # runners or the repository owner's own. E.g. "github-hosted", "self-hosted"
+      runner-environment: "runner_environment"
+      # repository_url: Where the repository lives on its source system
+      source-repository-uri: "repository_url"
+      # sha: Commit the run is of
+      source-repository-digest: "sha"
+      # ref: Git ref the run is of, fully qualified. E.g. refs/heads/main
+      source-repository-ref: "ref"
+      # repository_id: The repository's id on the platform, which neither a
+      # rename nor a move to another source system changes
+      source-repository-identifier: "repository_id"
+      # namespace: The account the repository is under, as the platform
+      # names it. E.g. namespace://github/acme
+      source-repository-owner-uri: "namespace"
+      build-config-uri: "pipeline_ref"
+      # trigger: What started the run, as a platform event type.
+      # E.g. "revision.created", "tag.created"
+      build-trigger: "trigger"
+      # pipeline_run_url: Where the run can be looked at
+      run-invocation-uri: "pipeline_run_url"
+      # repository_visibility: Visibility of the source repository
+      source-repository-visibility-at-signing: "repository_visibility"
+    subject-alternative-name-template: "{{ .sub }}"
   *github-type:
     default-template-values:
       # url: URL of issuer, https://github.com

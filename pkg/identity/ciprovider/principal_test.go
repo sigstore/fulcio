@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"reflect"
 	"testing"
 	"unsafe"
@@ -29,7 +30,169 @@ import (
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/sigstore/fulcio/pkg/certificate"
 	"github.com/sigstore/fulcio/pkg/config"
+	"go.yaml.in/yaml/v3"
 )
+
+func TestCarabinerIssuerConfiguration(t *testing.T) {
+	data, err := os.ReadFile("../../../config/identity/config.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg config.FulcioConfig
+	if err := yaml.Unmarshal(data, &cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	const (
+		tenantIssuer = "https://acme.auth.carabiner.dev"
+		repository   = "repository://github/acme/widgets@acme.auth.carabiner.dev"
+	)
+	// A repository's token issued to a pipeline job describes the build.
+	jobClaims := map[string]any{
+		"sub":                   repository,
+		"repository_id":         "8b777bdc-3012-44d6-bd9f-e6310bf717b2",
+		"namespace":             "namespace://github/acme",
+		"repository_url":        "https://github.com/acme/widgets",
+		"repository_visibility": "public",
+		"sha":                   "ac3a046e9dbf5c056b8c5fe85d5aa0a26225f462",
+		"ref":                   "refs/tags/v1.0.0",
+		"pipeline_path":         ".github/workflows/release.yaml",
+		"pipeline_ref":          "https://github.com/acme/widgets/.github/workflows/release.yaml@refs/tags/v1.0.0",
+		"pipeline_run_url":      "https://github.com/acme/widgets/actions/runs/46759985439",
+		"runner_environment":    "github-hosted",
+		"trigger":               "tag.created",
+	}
+	// What the source system's answers did not settle is left off the
+	// token: here the ref, and with it the pipeline's reference, the runner
+	// and the trigger.
+	partialClaims := map[string]any{
+		"sub":            repository,
+		"repository_id":  "8b777bdc-3012-44d6-bd9f-e6310bf717b2",
+		"namespace":      "namespace://github/acme",
+		"repository_url": "https://github.com/acme/widgets",
+		"sha":            "ac3a046e9dbf5c056b8c5fe85d5aa0a26225f462",
+	}
+
+	for _, tt := range []struct {
+		name    string
+		issuer  string
+		claims  map[string]any
+		wantSAN string
+		want    certificate.Extensions
+	}{
+		{
+			name:    "user",
+			issuer:  "https://auth.carabiner.dev",
+			claims:  map[string]any{"sub": "user://alice@auth.carabiner.dev"},
+			wantSAN: "user://alice@auth.carabiner.dev",
+			want: certificate.Extensions{
+				Issuer:  "https://auth.carabiner.dev",
+				Subject: "user://alice@auth.carabiner.dev",
+			},
+		},
+		{
+			name:    "service account",
+			issuer:  tenantIssuer,
+			claims:  map[string]any{"sub": "serviceAccount://releaser@acme.auth.carabiner.dev"},
+			wantSAN: "serviceaccount://releaser@acme.auth.carabiner.dev",
+			want: certificate.Extensions{
+				Issuer:  tenantIssuer,
+				Subject: "serviceAccount://releaser@acme.auth.carabiner.dev",
+			},
+		},
+		{
+			name:    "repository, with no job behind it",
+			issuer:  tenantIssuer,
+			claims:  map[string]any{"sub": repository, "repository_id": "8b777bdc-3012-44d6-bd9f-e6310bf717b2"},
+			wantSAN: repository,
+			want: certificate.Extensions{
+				Issuer:                     tenantIssuer,
+				Subject:                    repository,
+				SourceRepositoryIdentifier: "8b777bdc-3012-44d6-bd9f-e6310bf717b2",
+			},
+		},
+		{
+			name:    "repository, a pipeline job",
+			issuer:  tenantIssuer,
+			claims:  jobClaims,
+			wantSAN: repository,
+			want: certificate.Extensions{
+				Issuer:                              tenantIssuer,
+				Subject:                             repository,
+				BuildSignerURI:                      "https://github.com/acme/widgets/.github/workflows/release.yaml@refs/tags/v1.0.0",
+				RunnerEnvironment:                   "github-hosted",
+				SourceRepositoryURI:                 "https://github.com/acme/widgets",
+				SourceRepositoryDigest:              "ac3a046e9dbf5c056b8c5fe85d5aa0a26225f462",
+				SourceRepositoryRef:                 "refs/tags/v1.0.0",
+				SourceRepositoryIdentifier:          "8b777bdc-3012-44d6-bd9f-e6310bf717b2",
+				SourceRepositoryOwnerURI:            "namespace://github/acme",
+				BuildConfigURI:                      "https://github.com/acme/widgets/.github/workflows/release.yaml@refs/tags/v1.0.0",
+				BuildTrigger:                        "tag.created",
+				RunInvocationURI:                    "https://github.com/acme/widgets/actions/runs/46759985439",
+				SourceRepositoryVisibilityAtSigning: "public",
+			},
+		},
+		{
+			name:    "repository, a pipeline job whose ref was not settled",
+			issuer:  tenantIssuer,
+			claims:  partialClaims,
+			wantSAN: repository,
+			want: certificate.Extensions{
+				Issuer:                     tenantIssuer,
+				Subject:                    repository,
+				SourceRepositoryURI:        "https://github.com/acme/widgets",
+				SourceRepositoryDigest:     "ac3a046e9dbf5c056b8c5fe85d5aa0a26225f462",
+				SourceRepositoryIdentifier: "8b777bdc-3012-44d6-bd9f-e6310bf717b2",
+				SourceRepositoryOwnerURI:   "namespace://github/acme",
+			},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			issuer, ok := cfg.GetIssuer(tt.issuer)
+			if !ok || issuer.IssuerURL != tt.issuer || issuer.ClientID != "sigstore" || issuer.Type != config.IssuerTypeCIProvider {
+				t.Fatalf("unexpected issuer configuration: %+v, found: %t", issuer, ok)
+			}
+			claims, err := json.Marshal(tt.claims)
+			if err != nil {
+				t.Fatal(err)
+			}
+			subject, _ := tt.claims["sub"].(string)
+			token := &oidc.IDToken{Issuer: tt.issuer, Subject: subject}
+			withClaims(token, claims)
+			principal, err := WorkflowPrincipalFromIDToken(config.With(context.Background(), &cfg), token)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cert := &x509.Certificate{}
+			if err := principal.Embed(context.Background(), cert); err != nil {
+				t.Fatal(err)
+			}
+			if len(cert.URIs) != 1 || cert.URIs[0].String() != tt.wantSAN {
+				t.Errorf("got certificate URIs %v, want %s", cert.URIs, tt.wantSAN)
+			}
+			// The certificate carries exactly the extensions the token has
+			// claims for: a claim that is absent leaves its extension out.
+			got, err := certificate.ParseExtensions(cert.ExtraExtensions)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("got extensions\n%+v\nwant\n%+v", got, tt.want)
+			}
+		})
+	}
+
+	for _, issuer := range []string{
+		"https://auth.dev.carabiner.dev",
+		"https://acme.auth.dev.carabiner.dev",
+		"https://nested.acme.auth.carabiner.dev",
+		"https://acme.auth.carabiner.dev.example.com",
+	} {
+		if _, ok := cfg.GetIssuer(issuer); ok {
+			t.Errorf("unexpectedly accepted issuer %q", issuer)
+		}
+	}
+}
 
 func TestWorkflowPrincipalFromIDToken(t *testing.T) {
 	tests := map[string]struct {
