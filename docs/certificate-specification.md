@@ -13,8 +13,8 @@ A root certificate MUST:
 
 * Specify a Subject with a common name and organization
 * Specify an Issuer with the same values as the Subject
-* Specify Key Usages for Certificate Sign and CRL Sign
-* Specify Basic Constraints to `CA:TRUE`
+* Specify critical Key Usages for Certificate Sign and CRL Sign
+* Specify critical Basic Constraints to `CA:TRUE`
 * Specify a unique, random, positive, 160 bit serial number according to [RFC5280 4.1.2.2](https://www.rfc-editor.org/rfc/rfc5280.html#section-4.1.2.2)
 * Specify a Subject Key Identifier
 * Be compliant with [RFC5280](https://datatracker.ietf.org/doc/html/rfc5280)
@@ -42,10 +42,10 @@ An intermediate certificate MUST:
 
 * Specify a Subject with a common name and organization
 * Specify an Issuer equal to the parent certificate's Subject
-* Specify Key Usages for Certificate Sign and CRL Sign
+* Specify critical Key Usages for Certificate Sign and CRL Sign
 * Specify an Extended Key Usage for Code Signing
 * Specify a lifetime that does not exceed the parent certificate
-* Specify Basic Constraints to `CA:TRUE`
+* Specify critical Basic Constraints to `CA:TRUE`
 * Specify a unique, random, positive, 160 bit serial number according to [RFC5280 4.1.2.2](https://www.rfc-editor.org/rfc/rfc5280.html#section-4.1.2.2)
 * Specify a Subject Key Identifier
 * Specify an Authority Key Identifier equal to the parent certificate's Subject Key Identifier 
@@ -66,6 +66,7 @@ An intermediate certificate SHOULD:
 An intermediate certificate SHOULD NOT:
 
 * Use a different signature scheme (ECDSA vs RSA) than its parent certificate, as some clients do not support this
+* Specify the Extended Key Usage as critical
 
 An intermediate certificate MAY:
 
@@ -80,7 +81,7 @@ An issued certificate MUST:
    * An email
    * A URI
 * Specify an Issuer equal to the parent certificate's Subject
-* Specify a Key Usage for Digital Signature 
+* Specify a critical Key Usage for Digital Signature
 * Specify an Extended Key Usage for Code Signing
 * Specify a lifetime that does not exceed the parent certificate
 * Specify a unique, random, positive, 160 bit serial number according to [RFC5280 4.1.2.2](https://www.rfc-editor.org/rfc/rfc5280.html#section-4.1.2.2)
