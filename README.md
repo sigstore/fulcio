@@ -189,4 +189,3 @@ In addition to this README file, the docs folder contains the additional documen
 - **setup.md**. Setting up a local Fulcio instance
 
 If you are making changes to any of these subjects, make sure you also edit the appropriate file listed above.
-
