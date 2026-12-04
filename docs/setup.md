@@ -226,18 +226,18 @@ Save the chain to `chain.crt` and parse with
 
 For the root certificate:
 * Subject with a common name and organization
-* Key usages: Certificate Sign, CRL Sign
-* CA basic constraints: CA:TRUE
+* Key usages: Certificate Sign, CRL Sign (critical)
+* CA basic constraints: CA:TRUE (critical)
     * You can optionally limit the root with a path length to prevent additional
       CA certificates from being issued beneath that root.
 * Subject public key: We recommend using ECDSA-P384 (secp384r1) or higher, or RSA-4096.
 
 For the intermediate certificate:
 * Subject with a common name and organization
-* Key usages: Certificate Sign, CRL Sign
-* Extended key usage: Code Signing
+* Key usages: Certificate Sign, CRL Sign (critical)
+* Extended key usage: Code Signing (non-critical)
 * Lifetime does not exceed the parent certificate
-* CA basic constraints: CA:TRUE, pathlen:0
+* CA basic constraints: CA:TRUE, pathlen:0 (critical)
     * You can choose to add a different path length constraint, but we recommend limiting
       the intermediate CA to only issue leaf certificates.
 * Subject public key: We recommend using ECDSA-P384 (secp384r1) or higher, or RSA-4096.
