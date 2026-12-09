@@ -86,7 +86,7 @@ jobs:
       - uses: ko-build/setup-ko@61b4d1d396f5b2e7d6bb6fefdce3dc38d1a13445 # v0.10
 
       - name: Setup Cluster
-        uses: chainguard-dev/actions/setup-kind@2993c8809dbe6a42dd25a9029084911611d971d2 # v1.8.3
+        uses: chainguard-dev/actions/setup-kind@c66754a60e304cf975e46082140547262fbe76f4 # v1.8.4
         with:
           k8s-version: 1.35.x
           registry-authority: ${{ env.REGISTRY_NAME }}:${{ env.REGISTRY_PORT }}
@@ -221,4 +221,4 @@ jobs:
 
       - name: Collect diagnostics and upload
         if: ${{ failure() }}
-        uses: chainguard-dev/actions/kind-diag@2993c8809dbe6a42dd25a9029084911611d971d2 # v1.8.3
+        uses: chainguard-dev/actions/kind-diag@c66754a60e304cf975e46082140547262fbe76f4 # v1.8.4
