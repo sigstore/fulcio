@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"reflect"
 	"testing"
@@ -191,6 +192,99 @@ func TestCarabinerIssuerConfiguration(t *testing.T) {
 		if _, ok := cfg.GetIssuer(issuer); ok {
 			t.Errorf("unexpectedly accepted issuer %q", issuer)
 		}
+	}
+}
+
+func TestModernCIIssuerConfiguration(t *testing.T) {
+	data, err := os.ReadFile("../../../config/identity/config.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg config.FulcioConfig
+	if err := yaml.Unmarshal(data, &cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	const (
+		issuerURL = "https://oidc.modernci.dev/oidc"
+		workspace = "3f1c9a2e-7b4d-4c1a-9e55-0d2b8c6f7a10"
+		subject   = "repo:" + workspace + "/widgets:ref:refs/heads/main:check:release:trust:platform"
+		wantSAN   = "https://modernci.dev/" + workspace + "/widgets/.ci/main.yaml@refs/heads/main"
+	)
+	releaseClaims := map[string]any{
+		"sub":                subject,
+		"workspace":          workspace,
+		"job_config_ref":     workspace + "/widgets/.ci/main.yaml@refs/heads/main",
+		"config_sha":         "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+		"server_url":         "https://git.example.com",
+		"repository":         "acme/widgets",
+		"repository_id":      "6a0d3c51-2f7e-4b8a-a1d4-93c0e7b25f18",
+		"ref":                "refs/heads/main",
+		"sha":                "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+		"trigger":            "push",
+		"runner_environment": "modernci-hosted",
+		"run_url":            "https://app.modernci.dev/runs/0b9e6f0e-5c1d-4f7a-8d2e-61a4c3b9e7d2",
+	}
+	releaseExtensions := certificate.Extensions{
+		Issuer:                          issuerURL,
+		Subject:                         subject,
+		BuildSignerURI:                  wantSAN,
+		BuildSignerDigest:               "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+		RunnerEnvironment:               "modernci-hosted",
+		SourceRepositoryURI:             "https://git.example.com/acme/widgets",
+		SourceRepositoryDigest:          "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+		SourceRepositoryRef:             "refs/heads/main",
+		SourceRepositoryIdentifier:      "6a0d3c51-2f7e-4b8a-a1d4-93c0e7b25f18",
+		SourceRepositoryOwnerURI:        "https://modernci.dev/" + workspace,
+		SourceRepositoryOwnerIdentifier: workspace,
+		BuildConfigURI:                  wantSAN,
+		BuildConfigDigest:               "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+		BuildTrigger:                    "push",
+		RunInvocationURI:                "https://app.modernci.dev/runs/0b9e6f0e-5c1d-4f7a-8d2e-61a4c3b9e7d2",
+	}
+	deployClaims := map[string]any{"environment": "production"}
+	maps.Copy(deployClaims, releaseClaims)
+	deployExtensions := releaseExtensions
+	deployExtensions.DeploymentEnvironment = "production"
+
+	for _, tt := range []struct {
+		name   string
+		claims map[string]any
+		want   certificate.Extensions
+	}{
+		{name: "release job", claims: releaseClaims, want: releaseExtensions},
+		{name: "deploy job", claims: deployClaims, want: deployExtensions},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			issuer, ok := cfg.GetIssuer(issuerURL)
+			if !ok || issuer.IssuerURL != issuerURL || issuer.ClientID != "sigstore" || issuer.Type != config.IssuerTypeCIProvider {
+				t.Fatalf("unexpected issuer configuration: %+v, found: %t", issuer, ok)
+			}
+			claims, err := json.Marshal(tt.claims)
+			if err != nil {
+				t.Fatal(err)
+			}
+			token := &oidc.IDToken{Issuer: issuerURL, Subject: subject}
+			withClaims(token, claims)
+			principal, err := WorkflowPrincipalFromIDToken(config.With(context.Background(), &cfg), token)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cert := &x509.Certificate{}
+			if err := principal.Embed(context.Background(), cert); err != nil {
+				t.Fatal(err)
+			}
+			if len(cert.URIs) != 1 || cert.URIs[0].String() != wantSAN {
+				t.Errorf("got certificate URIs %v, want %s", cert.URIs, wantSAN)
+			}
+			got, err := certificate.ParseExtensions(cert.ExtraExtensions)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("got extensions\n%+v\nwant\n%+v", got, tt.want)
+			}
+		})
 	}
 }
 

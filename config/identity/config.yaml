@@ -20,6 +20,7 @@ define:
   - &circleci-type "circleci-job"
   - &buddy-type "buddy-pipeline"
   - &carabiner-type "carabiner-identity"
+  - &modernci-type "modernci-job"
 oidc-issuers:
   https://accounts.google.com:
     issuer-url: https://accounts.google.com
@@ -145,6 +146,13 @@ oidc-issuers:
     ci-provider: *codefresh-type
     contact: support@codefresh.io
     description: "Codefresh OIDC tokens for job identity"
+  https://oidc.modernci.dev/oidc:
+    issuer-url: https://oidc.modernci.dev/oidc
+    client-id: sigstore
+    type: ci-provider
+    ci-provider: *modernci-type
+    contact: hello@modernci.dev
+    description: "ModernCI OIDC tokens for job identity"
   https://ops.gitlab.net:
     issuer-url: https://ops.gitlab.net
     client-id: sigstore
@@ -453,3 +461,44 @@ ci-issuer-metadata:
       # execution_id: Identifier of this specific pipeline execution.
       run-invocation-uri: "{{.base_url}}/{{.workspace_domain}}/{{.project_name}}/pipelines/pipeline/{{.pipeline_id}}/execution/{{.execution_id}}"
     subject-alternative-name-template: "{{.base_url}}/{{.workspace_domain}}/{{.project_name}}/pipelines/pipeline/{{.pipeline_id}}"
+  *modernci-type:
+    default-template-values:
+      # Nil default value to handle the optional environment claim (deploy
+      # jobs only). An extension with no value is left out of the certificate.
+      environment: ""
+    extension-templates:
+      # job_config_ref: The check configuration that defined the job, in
+      # ModernCI's namespace: <workspace>/<repo>/<config path>@<ref>, e.g.
+      # 3f1c9a2e-7b4d-4c1a-9e55-0d2b8c6f7a10/widgets/.ci/main.yaml@refs/heads/main.
+      # <workspace> is the workspace's immutable id, never reassigned, so one
+      # workspace cannot obtain another's identity even when both build the
+      # same upstream repository.
+      build-signer-uri: "https://modernci.dev/{{ .job_config_ref }}"
+      # config_sha: Commit the check configuration was read from
+      build-signer-digest: "config_sha"
+      # runner_environment: "modernci-hosted" (ModernCI's machines) or
+      # "self-hosted" (the customer's machines)
+      runner-environment: "runner_environment"
+      # server_url: Base URL of the git host, e.g. https://github.com
+      # repository: <owner>/<repo> on that git host
+      source-repository-uri: "{{ .server_url }}/{{ .repository }}"
+      # sha: Commit being built
+      source-repository-digest: "sha"
+      # ref: Ref being built. refs/heads/<branch> only for a job running a
+      # commit ModernCI landed on that branch; unlanded jobs (merge-queue
+      # batches, bisects) get refs/modernci/<kind>/<branch>/<candidate>
+      source-repository-ref: "ref"
+      # repository_id: ModernCI's immutable id for the repository
+      source-repository-identifier: "repository_id"
+      # workspace: Immutable id of the ModernCI workspace that owns the repository
+      source-repository-owner-uri: "https://modernci.dev/{{ .workspace }}"
+      source-repository-owner-identifier: "workspace"
+      build-config-uri: "https://modernci.dev/{{ .job_config_ref }}"
+      build-config-digest: "config_sha"
+      # trigger: "push", "pull_request", "merge_queue", "manual" or "schedule"
+      build-trigger: "trigger"
+      # run_url: The run's page in ModernCI
+      run-invocation-uri: "run_url"
+      # environment: Deployment target (optional, deploy jobs only)
+      deployment-environment: "environment"
+    subject-alternative-name-template: "https://modernci.dev/{{ .job_config_ref }}"
