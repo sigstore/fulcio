@@ -14,7 +14,7 @@
 
 # Rebuild the tesseract image using the golang case in order to get the curl binary for the docker-compose healthcheck.
 
-FROM ghcr.io/transparency-dev/tesseract/posix:v0.2.0@sha256:80059f05b7a02ce7d5d9730b66bc7e56035fc0e77f41fd76dd067af91bcdebce AS server
+FROM ghcr.io/transparency-dev/tesseract/posix:v0.3.0@sha256:ed8ff398e2567b336c3969a70595a6a62820a10d2306680939fe2edd3c11f491 AS server
 
 FROM golang:1.27.4@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5 AS deploy
 
