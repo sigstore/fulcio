@@ -17,4 +17,4 @@ jobs:
     steps:
       # update the version in these places manually when Dependabot proposes a change to it here:
       # 1. the version in main.yml used to install protoc
-      - uses: protocolbuffers/protobuf@v36.2 # zizmor: ignore[unpinned-uses]
+      - uses: protocolbuffers/protobuf@v37.0 # zizmor: ignore[unpinned-uses]
