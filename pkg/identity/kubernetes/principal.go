@@ -17,7 +17,9 @@ package kubernetes
 import (
 	"context"
 	"crypto/x509"
+	"fmt"
 	"net/url"
+	"strings"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/sigstore/fulcio/pkg/certificate"
@@ -100,6 +102,25 @@ func kubernetesToken(token *oidc.IDToken) (string, error) {
 		return "", err
 	}
 
+	ns := claims.Kubernetes.Namespace
+	sa := claims.Kubernetes.ServiceAccount.Name
+	if err := validateSegment("namespace", ns); err != nil {
+		return "", err
+	}
+	if err := validateSegment("serviceaccount name", sa); err != nil {
+		return "", err
+	}
+
 	// We use this in URIs, so it has to be a URI.
-	return "https://kubernetes.io/namespaces/" + claims.Kubernetes.Namespace + "/serviceaccounts/" + claims.Kubernetes.ServiceAccount.Name, nil
+	return "https://kubernetes.io/namespaces/" + ns + "/serviceaccounts/" + sa, nil
+}
+
+func validateSegment(field, value string) error {
+	if value == "" {
+		return fmt.Errorf("kubernetes token missing %s claim", field)
+	}
+	if value == "." || value == ".." || strings.ContainsAny(value, "/\\?#") {
+		return fmt.Errorf("kubernetes token %s claim %q contains invalid URI path characters", field, value)
+	}
+	return nil
 }
