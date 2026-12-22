@@ -61,6 +61,50 @@ func TestPrincipalFromIDToken(t *testing.T) {
 			},
 			WantErr: false,
 		},
+		`Missing namespace should error`: {
+			Claims: map[string]any{
+				"iss": "https://iss.example.com",
+				"sub": "system:serviceaccount::baz",
+				"kubernetes.io": map[string]any{
+					"namespace":      "",
+					"serviceaccount": map[string]string{"name": "baz"},
+				},
+			},
+			WantErr: true,
+		},
+		`Missing serviceaccount name should error`: {
+			Claims: map[string]any{
+				"iss": "https://iss.example.com",
+				"sub": "system:serviceaccount:foo:",
+				"kubernetes.io": map[string]any{
+					"namespace":      "foo",
+					"serviceaccount": map[string]string{"name": ""},
+				},
+			},
+			WantErr: true,
+		},
+		`Namespace containing path separator should error`: {
+			Claims: map[string]any{
+				"iss": "https://iss.example.com",
+				"sub": "system:serviceaccount:foo/serviceaccounts/admin:baz",
+				"kubernetes.io": map[string]any{
+					"namespace":      "foo/serviceaccounts/admin",
+					"serviceaccount": map[string]string{"name": "baz"},
+				},
+			},
+			WantErr: true,
+		},
+		`ServiceAccount name containing query or fragment should error`: {
+			Claims: map[string]any{
+				"iss": "https://iss.example.com",
+				"sub": "system:serviceaccount:foo:baz#frag",
+				"kubernetes.io": map[string]any{
+					"namespace":      "foo",
+					"serviceaccount": map[string]string{"name": "baz#frag"},
+				},
+			},
+			WantErr: true,
+		},
 	}
 
 	for name, test := range tests {
