@@ -17,14 +17,14 @@ package log
 
 import (
 	"context"
+	"fmt"
 	"log"
+	"time"
 
-	grpc_zap "github.com/grpc-ecosystem/go-grpc-middleware/logging/zap"
-	"github.com/grpc-ecosystem/go-grpc-middleware/logging/zap/ctxzap"
+	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/logging"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 	"goa.design/goa/v3/grpc/middleware"
-	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 )
 
@@ -88,22 +88,38 @@ func ContextLogger(ctx context.Context) *zap.SugaredLogger {
 	return proposedLogger
 }
 
-func SetupGRPCLogging() (*zap.Logger, []grpc_zap.Option) {
-	var options []grpc_zap.Option
-	options = append(options, grpc_zap.WithDecider(func(_ string, _ error) bool {
+// SetupGRPCLogging returns the logger and options for the gRPC logging
+// interceptor, which logs one debug message per finished request.
+func SetupGRPCLogging() (logging.Logger, []logging.Option) {
+	return logging.LoggerFunc(logGRPCRequest), []logging.Option{
 		// TODO: implement filters to eliminate health check log statements
-		return true
-	}))
-	options = append(options, grpc_zap.WithMessageProducer(
-		func(ctx context.Context, msg string, _ zapcore.Level, code codes.Code, err error, duration zapcore.Field) {
-			var requestID zap.Field
-			if md, ok := metadata.FromIncomingContext(ctx); ok {
-				val := md.Get(string(requestIDMetadataKey))
-				if len(val) == 1 {
-					requestID = zap.String("requestID", val[0])
-				}
-			}
-			ctxzap.Extract(ctx).Debug(msg, zap.Error(err), zap.String("grpc.code", code.String()), requestID, duration)
-		}))
-	return Logger.Desugar(), options
+		logging.WithLogOnEvents(logging.FinishCall),
+		logging.WithDurationField(func(d time.Duration) logging.Fields {
+			return logging.Fields{"grpc.time_ms", float32(d.Microseconds()) / 1000}
+		}),
+		logging.WithErrorFields(func(err error) logging.Fields {
+			return logging.Fields{"error", err}
+		}),
+	}
+}
+
+// logGRPCRequest logs a finished request, renaming and dropping the
+// interceptor's default fields to keep Fulcio's log format stable.
+func logGRPCRequest(ctx context.Context, _ logging.Level, msg string, fields ...any) {
+	var logFields []any
+	for i := logging.Fields(fields).Iterator(); i.Next(); {
+		key, value := i.At()
+		switch key {
+		case logging.SystemTag[0]:
+			key = "system"
+		case logging.ComponentFieldKey:
+			key = "span.kind"
+		case "grpc.code":
+			msg = fmt.Sprintf("finished unary call with code %v", value)
+		case logging.MethodTypeFieldKey, "grpc.error", "peer.address":
+			continue
+		}
+		logFields = append(logFields, key, value)
+	}
+	ContextLogger(ctx).Debugw(msg, logFields...)
 }
