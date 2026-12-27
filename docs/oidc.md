@@ -389,21 +389,23 @@ ModernCI issues job identity tokens from `https://oidc.modernci.dev/oidc`. The t
 
 ```json
 {
-    "sub": "repo:3f1c9a2e-7b4d-4c1a-9e55-0d2b8c6f7a10/widgets:ref:refs/heads/main:check:release:trust:platform",
+    "sub": "repo:3f1c9a2e-7b4d-4c1a-9e55-0d2b8c6f7a10/git.example.com/acme/widgets:ref:refs/heads/main",
     "workspace": "3f1c9a2e-7b4d-4c1a-9e55-0d2b8c6f7a10",
-    "job_config_ref": "3f1c9a2e-7b4d-4c1a-9e55-0d2b8c6f7a10/widgets/.ci/main.yaml@refs/heads/main",
+    "job_config_ref": "3f1c9a2e-7b4d-4c1a-9e55-0d2b8c6f7a10/git.example.com/acme/widgets//.gitlab-ci.yml@refs/heads/main",
     "config_sha": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
     "server_url": "https://git.example.com",
     "repository": "acme/widgets",
-    "repository_id": "6a0d3c51-2f7e-4b8a-a1d4-93c0e7b25f18",
+    "repository_id": "17",
     "ref": "refs/heads/main",
     "sha": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
     "trigger": "push",
-    "runner_environment": "modernci-hosted",
+    "runner_environment": "self-hosted",
     "run_url": "https://app.modernci.dev/runs/0b9e6f0e-5c1d-4f7a-8d2e-61a4c3b9e7d2"
 }
 ```
 
 `environment` is optional (deploy jobs only).
 
-These claims are used to form the SAN URI of the certificate: `https://modernci.dev/{job_config_ref}`, that is `https://modernci.dev/<workspace>/<repo>/<config path>@<ref>`. `workspace` is the immutable id of the ModernCI workspace and is never reassigned, so the SAN cannot be obtained by another workspace, even one that builds the same upstream repository. The git host's URL appears only in the Source Repository URI extension. `ref` is `refs/heads/<branch>` only for a job that runs a commit ModernCI landed on that branch; jobs on code that has not landed (merge-queue batches, bisects) get `refs/modernci/<kind>/<branch>/<candidate>`.
+These claims are used to form the SAN URI of the certificate: `https://modernci.dev/{job_config_ref}`, that is `https://modernci.dev/<workspace>/<git host>/<owner>/<repo>//<path>@<ref>`. `workspace` is the immutable id of the ModernCI workspace and is never reassigned, so the SAN cannot be obtained by another workspace, even one that builds the same upstream repository. The git host is part of the SAN because one workspace can use several, each with a repository of the same name. `//` ends the repository path, which can have nested groups. A repository, path or ref with characters that would make this ambiguous (such as `@`, `:`, `%` or `//`) gets no token. `ref` is the branch or tag that the job runs, `refs/heads/<branch>` or `refs/tags/<tag>`; jobs for pull or merge requests get no token.
+
+Within a workspace, a renamed repository leaves its name free for another one. `repository_id` is the git host's immutable id of the repository and tells them apart.

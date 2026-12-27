@@ -467,35 +467,34 @@ ci-issuer-metadata:
       # jobs only). An extension with no value is left out of the certificate.
       environment: ""
     extension-templates:
-      # job_config_ref: The check configuration that defined the job, in
-      # ModernCI's namespace: <workspace>/<repo>/<config path>@<ref>, e.g.
-      # 3f1c9a2e-7b4d-4c1a-9e55-0d2b8c6f7a10/widgets/.ci/main.yaml@refs/heads/main.
+      # job_config_ref: The CI file that defined the job, in ModernCI's
+      # namespace: <workspace>/<git host>/<owner>/<repo>//<path>@<ref>, e.g.
+      # 3f1c9a2e-7b4d-4c1a-9e55-0d2b8c6f7a10/git.example.com/acme/widgets//.gitlab-ci.yml@refs/heads/main.
       # <workspace> is the workspace's immutable id, never reassigned, so one
       # workspace cannot obtain another's identity even when both build the
-      # same upstream repository.
+      # same upstream repository. "//" ends the repository path, which can have
+      # nested groups.
       build-signer-uri: "https://modernci.dev/{{ .job_config_ref }}"
       # config_sha: Commit the check configuration was read from
       build-signer-digest: "config_sha"
-      # runner_environment: "modernci-hosted" (ModernCI's machines) or
-      # "self-hosted" (the customer's machines)
+      # runner_environment: "self-hosted" (the customer's machines)
       runner-environment: "runner_environment"
-      # server_url: Base URL of the git host, e.g. https://github.com
+      # server_url: Base URL of the git host, e.g. https://gitlab.com
       # repository: <owner>/<repo> on that git host
       source-repository-uri: "{{ .server_url }}/{{ .repository }}"
       # sha: Commit being built
       source-repository-digest: "sha"
-      # ref: Ref being built. refs/heads/<branch> only for a job running a
-      # commit ModernCI landed on that branch; unlanded jobs (merge-queue
-      # batches, bisects) get refs/modernci/<kind>/<branch>/<candidate>
+      # ref: Branch or tag being built, refs/heads/<branch> or refs/tags/<tag>.
+      # Jobs for pull or merge requests get no token
       source-repository-ref: "ref"
-      # repository_id: ModernCI's immutable id for the repository
+      # repository_id: The git host's immutable id for the repository
       source-repository-identifier: "repository_id"
       # workspace: Immutable id of the ModernCI workspace that owns the repository
       source-repository-owner-uri: "https://modernci.dev/{{ .workspace }}"
       source-repository-owner-identifier: "workspace"
       build-config-uri: "https://modernci.dev/{{ .job_config_ref }}"
       build-config-digest: "config_sha"
-      # trigger: "push", "pull_request", "merge_queue", "manual" or "schedule"
+      # trigger: "push", "manual" or "schedule"
       build-trigger: "trigger"
       # run_url: The run's page in ModernCI
       run-invocation-uri: "run_url"

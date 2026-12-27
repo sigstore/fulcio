@@ -208,21 +208,21 @@ func TestModernCIIssuerConfiguration(t *testing.T) {
 	const (
 		issuerURL = "https://oidc.modernci.dev/oidc"
 		workspace = "3f1c9a2e-7b4d-4c1a-9e55-0d2b8c6f7a10"
-		subject   = "repo:" + workspace + "/widgets:ref:refs/heads/main:check:release:trust:platform"
-		wantSAN   = "https://modernci.dev/" + workspace + "/widgets/.ci/main.yaml@refs/heads/main"
+		subject   = "repo:" + workspace + "/git.example.com/acme/widgets:ref:refs/heads/main"
+		wantSAN   = "https://modernci.dev/" + workspace + "/git.example.com/acme/widgets//.gitlab-ci.yml@refs/heads/main"
 	)
 	releaseClaims := map[string]any{
 		"sub":                subject,
 		"workspace":          workspace,
-		"job_config_ref":     workspace + "/widgets/.ci/main.yaml@refs/heads/main",
+		"job_config_ref":     workspace + "/git.example.com/acme/widgets//.gitlab-ci.yml@refs/heads/main",
 		"config_sha":         "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
 		"server_url":         "https://git.example.com",
 		"repository":         "acme/widgets",
-		"repository_id":      "6a0d3c51-2f7e-4b8a-a1d4-93c0e7b25f18",
+		"repository_id":      "17",
 		"ref":                "refs/heads/main",
 		"sha":                "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
 		"trigger":            "push",
-		"runner_environment": "modernci-hosted",
+		"runner_environment": "self-hosted",
 		"run_url":            "https://app.modernci.dev/runs/0b9e6f0e-5c1d-4f7a-8d2e-61a4c3b9e7d2",
 	}
 	releaseExtensions := certificate.Extensions{
@@ -230,11 +230,11 @@ func TestModernCIIssuerConfiguration(t *testing.T) {
 		Subject:                         subject,
 		BuildSignerURI:                  wantSAN,
 		BuildSignerDigest:               "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
-		RunnerEnvironment:               "modernci-hosted",
+		RunnerEnvironment:               "self-hosted",
 		SourceRepositoryURI:             "https://git.example.com/acme/widgets",
 		SourceRepositoryDigest:          "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
 		SourceRepositoryRef:             "refs/heads/main",
-		SourceRepositoryIdentifier:      "6a0d3c51-2f7e-4b8a-a1d4-93c0e7b25f18",
+		SourceRepositoryIdentifier:      "17",
 		SourceRepositoryOwnerURI:        "https://modernci.dev/" + workspace,
 		SourceRepositoryOwnerIdentifier: workspace,
 		BuildConfigURI:                  wantSAN,
