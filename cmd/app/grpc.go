@@ -29,10 +29,9 @@ import (
 	"github.com/sigstore/sigstore/pkg/signature"
 
 	"github.com/fsnotify/fsnotify"
-	grpcmw "github.com/grpc-ecosystem/go-grpc-middleware"
-	grpc_zap "github.com/grpc-ecosystem/go-grpc-middleware/logging/zap"
 	grpc_prometheus "github.com/grpc-ecosystem/go-grpc-middleware/providers/prometheus"
-	grpc_recovery "github.com/grpc-ecosystem/go-grpc-middleware/recovery"
+	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/logging"
+	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/recovery"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/sigstore/fulcio/internal/ctl"
 	"github.com/sigstore/fulcio/internal/tlspolicy"
@@ -177,14 +176,13 @@ func createGRPCServer(cfg *config.FulcioConfig, ctClient *ctl.Client, baseca ca.
 	)
 
 	serverOpts := []grpc.ServerOption{
-		grpc.UnaryInterceptor(
-			grpcmw.ChainUnaryServer(
-				grpc_recovery.UnaryServerInterceptor(grpc_recovery.WithRecoveryHandlerContext(panicRecoveryHandler)), // recovers from per-transaction panics elegantly, so put it first
-				middleware.UnaryRequestID(middleware.UseXRequestIDMetadataOption(true), middleware.XRequestMetadataLimitOption(128)),
-				grpc_zap.UnaryServerInterceptor(logger, opts...),
-				PassFulcioConfigThruContext(cfg),
-				grpcMetrics.UnaryServerInterceptor(),
-			)),
+		grpc.ChainUnaryInterceptor(
+			recovery.UnaryServerInterceptor(recovery.WithRecoveryHandlerContext(panicRecoveryHandler)), // recovers from per-transaction panics elegantly, so put it first
+			middleware.UnaryRequestID(middleware.UseXRequestIDMetadataOption(true), middleware.XRequestMetadataLimitOption(128)),
+			logging.UnaryServerInterceptor(logger, opts...),
+			PassFulcioConfigThruContext(cfg),
+			grpcMetrics.UnaryServerInterceptor(),
+		),
 		grpc.KeepaliveParams(keepalive.ServerParameters{
 			MaxConnectionIdle: viper.GetDuration("idle-connection-timeout"),
 		}),
@@ -300,15 +298,16 @@ func (g *grpcServer) ExposesGRPCTLS() bool {
 func createLegacyGRPCServer(cfg *config.FulcioConfig, unixDomainSocket string, v2Server gw.CAServer, grpcMetrics *grpc_prometheus.ServerMetrics) (*grpcServer, error) {
 	logger, opts := log.SetupGRPCLogging()
 
-	myServer := grpc.NewServer(grpc.UnaryInterceptor(
-		grpcmw.ChainUnaryServer(
-			grpc_recovery.UnaryServerInterceptor(grpc_recovery.WithRecoveryHandlerContext(panicRecoveryHandler)), // recovers from per-transaction panics elegantly, so put it first
+	myServer := grpc.NewServer(
+		grpc.ChainUnaryInterceptor(
+			recovery.UnaryServerInterceptor(recovery.WithRecoveryHandlerContext(panicRecoveryHandler)), // recovers from per-transaction panics elegantly, so put it first
 			middleware.UnaryRequestID(middleware.UseXRequestIDMetadataOption(true), middleware.XRequestMetadataLimitOption(128)),
-			grpc_zap.UnaryServerInterceptor(logger, opts...),
+			logging.UnaryServerInterceptor(logger, opts...),
 			PassFulcioConfigThruContext(cfg),
 			grpcMetrics.UnaryServerInterceptor(),
-		)),
-		grpc.MaxRecvMsgSize(int(maxMsgSize)))
+		),
+		grpc.MaxRecvMsgSize(int(maxMsgSize)),
+	)
 
 	legacyGRPCCAServer := server.NewLegacyGRPCCAServer(v2Server)
 

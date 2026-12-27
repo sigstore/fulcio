@@ -39,11 +39,10 @@ import (
 	"github.com/sigstore/sigstore/pkg/signature"
 
 	"chainguard.dev/go-grpc-kit/pkg/duplex"
-	grpcmw "github.com/grpc-ecosystem/go-grpc-middleware"
-	grpc_zap "github.com/grpc-ecosystem/go-grpc-middleware/logging/zap"
 	grpc_prometheus "github.com/grpc-ecosystem/go-grpc-middleware/providers/prometheus"
-	grpc_recovery "github.com/grpc-ecosystem/go-grpc-middleware/recovery"
-	grpc_retry "github.com/grpc-ecosystem/go-grpc-middleware/retry"
+	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/logging"
+	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/recovery"
+	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/retry"
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
@@ -434,8 +433,8 @@ func runServeCmd(cmd *cobra.Command, args []string) { //nolint: revive
 			log.Logger.Fatalf("error loading the PEM certificates from the kms certificate chain from '%s': %v", viper.GetString("kms-cert-chain-path"), err)
 		}
 		opts := make([]signature.RPCOption, 0)
-		callOpts := []grpc_retry.CallOption{grpc_retry.WithMax(viper.GetUint("gcp-kms-retries")), grpc_retry.WithPerRetryTimeout(time.Duration(viper.GetUint("gcp-kms-timeout")) * time.Second)}
-		opts = append(opts, gcp.WithGoogleAPIClientOption(option.WithGRPCDialOption(grpc.WithUnaryInterceptor(grpc_retry.UnaryClientInterceptor(callOpts...)))))
+		callOpts := []retry.CallOption{retry.WithMax(viper.GetUint("gcp-kms-retries")), retry.WithPerRetryTimeout(time.Duration(viper.GetUint("gcp-kms-timeout")) * time.Second)}
+		opts = append(opts, gcp.WithGoogleAPIClientOption(option.WithGRPCDialOption(grpc.WithUnaryInterceptor(retry.UnaryClientInterceptor(callOpts...)))))
 		baseca, err = kmsca.NewKMSCA(cmd.Context(), viper.GetString("kms-resource"), certs, opts...)
 	case "tinkca":
 		baseca, err = tinkca.NewTinkCA(cmd.Context(),
@@ -651,13 +650,13 @@ func StartDuplexServer(ctx context.Context, cfg *config.FulcioConfig, ctClient *
 			MaxConnectionIdle: viper.GetDuration("idle-connection-timeout"),
 		}),
 		runtime.WithMetadata(extractOIDCTokenFromAuthHeader),
-		grpc.UnaryInterceptor(grpcmw.ChainUnaryServer(
-			grpc_recovery.UnaryServerInterceptor(grpc_recovery.WithRecoveryHandlerContext(panicRecoveryHandler)), // recovers from per-transaction panics elegantly, so put it first
+		grpc.ChainUnaryInterceptor(
+			recovery.UnaryServerInterceptor(recovery.WithRecoveryHandlerContext(panicRecoveryHandler)), // recovers from per-transaction panics elegantly, so put it first
 			middleware.UnaryRequestID(middleware.UseXRequestIDMetadataOption(true), middleware.XRequestMetadataLimitOption(128)),
-			grpc_zap.UnaryServerInterceptor(logger, opts...),
+			logging.UnaryServerInterceptor(logger, opts...),
 			PassFulcioConfigThruContext(cfg),
 			grpcMetrics.UnaryServerInterceptor(),
-		)),
+		),
 		grpc.MaxRecvMsgSize(int(maxMsgSize)),
 		runtime.WithForwardResponseOption(setResponseCodeModifier),
 	)
@@ -710,9 +709,9 @@ func StartDuplexServer(ctx context.Context, cfg *config.FulcioConfig, ctClient *
 	// negotiates HTTP/2 (required by gRPC) over TLS via ALPN.
 	if tlsEnabled {
 		lis = tls.NewListener(lis, policy.ServerConfig(cert, tlspolicy.ALPNProtocols))
-		logger.Info("Duplex server TLS enabled")
+		log.Logger.Info("Duplex server TLS enabled")
 	}
-	logger.Info("Starting duplex server...")
+	log.Logger.Info("Starting duplex server...")
 	if err := d.Serve(ctx, lis); err != nil {
 		return fmt.Errorf("duplex server: %w", err)
 	}
