@@ -382,3 +382,30 @@ The token must include the following claims:
 `base_url` is the regional Buddy web app URL (`https://app.buddy.works`, `https://eu.buddy.works`, or `https://asia.buddy.works`). These claims are used to form the SAN URI of the certificate: `{base_url}/{workspace_domain}/{project_name}/pipelines/pipeline/{pipeline_id}`.
 
 `pipeline_id` is unique within a region and never reused, so the SAN always refers to the same pipeline.
+
+### ModernCI
+
+ModernCI issues job identity tokens from `https://oidc.modernci.dev/oidc`. The token must include the following claims:
+
+```json
+{
+    "sub": "repo:3f1c9a2e-7b4d-4c1a-9e55-0d2b8c6f7a10/git.example.com/acme/widgets:ref:refs/heads/main",
+    "workspace": "3f1c9a2e-7b4d-4c1a-9e55-0d2b8c6f7a10",
+    "job_config_ref": "3f1c9a2e-7b4d-4c1a-9e55-0d2b8c6f7a10/git.example.com/acme/widgets//.gitlab-ci.yml@refs/heads/main",
+    "config_sha": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+    "server_url": "https://git.example.com",
+    "repository": "acme/widgets",
+    "repository_id": "17",
+    "ref": "refs/heads/main",
+    "sha": "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+    "trigger": "push",
+    "runner_environment": "self-hosted",
+    "run_url": "https://app.modernci.dev/runs/0b9e6f0e-5c1d-4f7a-8d2e-61a4c3b9e7d2"
+}
+```
+
+`environment` is optional (deploy jobs only).
+
+These claims are used to form the SAN URI of the certificate: `https://modernci.dev/{job_config_ref}`, that is `https://modernci.dev/<workspace>/<git host>/<owner>/<repo>//<path>@<ref>`. `workspace` is the immutable id of the ModernCI workspace and is never reassigned, so the SAN cannot be obtained by another workspace, even one that builds the same upstream repository. The git host is part of the SAN because one workspace can use several, each with a repository of the same name. `//` ends the repository path, which can have nested groups. A repository, path or ref with characters that would make this ambiguous (such as `@`, `:`, `%` or `//`) gets no token. `ref` is the branch or tag that the job runs, `refs/heads/<branch>` or `refs/tags/<tag>`; jobs for pull or merge requests get no token.
+
+Within a workspace, a renamed repository leaves its name free for another one. `repository_id` is the git host's immutable id of the repository and tells them apart.
